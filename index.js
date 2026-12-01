@@ -1,43 +1,25 @@
 const express = require("express");
 const {createCanvas} = require("canvas");
-const fs = require("fs")
-const canvas = createCanvas(800,400)
-const ctx = canvas.getContext("2d")
-const mongoose = require("mongoose")
+const fs = require("fs");
+const path = require("path");
+const canvas = createCanvas(800,400);
+const ctx = canvas.getContext("2d");
+const mongoose = require("mongoose");
 require("dotenv").config();
 mongoose.connect(process.env.MONGODB_URI).then(()=>{
     console.log("Connected to db");
-    
 }).catch((err)=>{
     console.log(err);
-})
+});
 const app = express();
-const {Counter} = require("./Counter.js")
-const PORT = process.env.PORT ||5000;
-const {GoogleGenAI} = require("@google/genai")
-const ai = new GoogleGenAI({apiKey:process.env.GEMINI_API_KEY});
+const {Counter} = require("./Counter.js");
+const { generateHook, generateDetailedExplanation } = require("./ai.js");
+const { ensureTelegraphToken, publishPage, uploadImageToTelegraph } = require("./telegraph.js");
+const PORT = process.env.PORT || 5000;
 const TelegramBot = require('node-telegram-bot-api');
 const token = process.env.TELEGRAM_BOT_API;
 const targetChannelId = process.env.TARGET_CHANNEL_ID;
-const prompt = `You are a trainer giving training on AI to the world
-Give answer in the below format:
-
-<b><Topic as a question></b>
-<Simple, clear explanation in few lines>
-
-Rules:
-- Keep it beginner-friendly
-- explain working
-- If it solves some problem mention
-- Avoid long paragraphs
-- Don't give any real world examples tell acually what happens
-- Make it look like human-written notes
-- No unnecessary complexity
-- Don't include any ai related sentences
-- dont write like a paragraph
-- if necessary explain use case with simple scenario
-- give in html format which is suitable for telegram message and characters should be less than 800
-`
+const channelWatermark = process.env.CHANNEL_WATERMARK || "https://t.me/learn_ai_daily";
 const techJargons = [
   // Telecom Industry Fundamentals
   "Introduction to Telecommunications",
@@ -626,26 +608,63 @@ const styles = [
   { gradient: ["#bdc3c7", "#2c3e50"], text: "#ffffff" }, // silver dark
 ];
 const getCurrentIndex = async() => {
-    let counter = await Counter.findOne({name:"techJargonIndex"})
+    let counter = await Counter.findOne({name:"techJargonIndex"});
     if(!counter){
-        counter = await Counter.create({name:"techJargonIndex",index:0})
+        counter = await Counter.create({name:"techJargonIndex",index:0});
     }
     return counter.index;
-}
-const generateExplaination = async(topic)=>{
-      const response = await ai.models.generateContent({
-    model: "gemini-3-flash-preview",
-    contents: "Topic " + topic + prompt
-  });
-  return response.text;
-}
+};
 
 const incrementIndex = async() =>{
     await Counter.findOneAndUpdate(
         {name:"techJargonIndex"},
         {$inc:{index:1}},
         {returnDocument:"after",upsert:true}
-    )
+    );
+};
+
+function escHtml(text = "") {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/**
+ * Send a Telegraph-backed Telegram post with optional topic banner photo and Instant View button.
+ */
+async function sendTelegraphPost({ channelId, topic, hook, telegraphUrl, imagePath }) {
+  if (!token || !channelId) {
+    throw new Error("TELEGRAM_BOT_API or TARGET_CHANNEL_ID is not configured.");
+  }
+
+  const bot = new TelegramBot(token, { polling: false });
+  const canonicalUrl = (telegraphUrl || "").replace(/^https?:\/\/[^/]+/, "https://telegra.ph");
+  const text = `📌 <b>${escHtml(topic)}</b>\n\n<i>${escHtml(hook)}</i>`;
+  const replyMarkup = {
+    inline_keyboard: [[
+      { text: "📖 Read Instant View", url: canonicalUrl }
+    ]]
+  };
+
+  if (imagePath && fs.existsSync(imagePath)) {
+    try {
+      const msg = await bot.sendPhoto(channelId, imagePath, {
+        caption: text.slice(0, 1024),
+        parse_mode: "HTML",
+        reply_markup: replyMarkup,
+      });
+      return String(msg.message_id);
+    } catch (err) {
+      console.warn("[Telegram] sendPhoto failed, falling back to direct message:", err.message);
+    }
+  }
+
+  const msg = await bot.sendMessage(channelId, text, {
+    parse_mode: "HTML",
+    reply_markup: replyMarkup,
+  });
+  return String(msg.message_id);
 }
 
 function drawCenteredWrappedText(ctx, text, canvasWidth, canvasHeight) {
@@ -693,51 +712,99 @@ app.get("/",(req,res)=>{
     res.send("healthy");
 })
 app.get("/send-next",async (req,res)=>{
-    const currentTopicIndex = await getCurrentIndex();
-    const topic = techJargons[currentTopicIndex];
-    if(!topic){
-        console.log("No more topics")
-        return;
+    try {
+        const currentTopicIndex = await getCurrentIndex();
+        const topic = techJargons[currentTopicIndex];
+        if(!topic){
+            console.log("No more topics");
+            return res.status(200).json({
+                success: false,
+                finished: true,
+                message: "All topics have already been covered."
+            });
+        }
+
+        const style = styles[Math.floor(Math.random() * styles.length)];
+        const gradient = ctx.createLinearGradient(0,0,800,400);
+        gradient.addColorStop(0,style.gradient[0]);
+        gradient.addColorStop(1,style.gradient[1]);
+
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0,0,800,400);
+
+        ctx.fillStyle = style.text;
+        ctx.font = "bold 50px Arial";
+        ctx.textAlign = "center";
+        if(ctx.measureText(topic).width <= 700){
+            ctx.fillText(topic,400,200);
+        }else{
+            drawCenteredWrappedText(ctx,topic,800,400);
+        }
+
+        ctx.fillStyle = style.text;
+        ctx.font = "bold 20px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText(channelWatermark,400,350);
+
+        const srcDir = path.join(__dirname, "src");
+        if (!fs.existsSync(srcDir)) {
+            fs.mkdirSync(srcDir, { recursive: true });
+        }
+        const imagePath = path.join(srcDir, `img-${currentTopicIndex}.png`);
+        const buffer = canvas.toBuffer("image/png");
+        fs.writeFileSync(imagePath, buffer);
+
+        console.log(`[Pipeline] ▶ Topic [${currentTopicIndex + 1}/${techJargons.length}]: "${topic}"`);
+        console.log("[Pipeline] ⏳ Generating hook and detailed explanation...");
+        const [hook, explanation] = await Promise.all([
+            generateHook(topic),
+            generateDetailedExplanation(topic),
+        ]);
+
+        if(!explanation || !explanation.trim()){
+            return res.status(500).json({ success: false, error: "Generated explanation was empty." });
+        }
+
+        const [imageUrl, telegraphToken] = await Promise.all([
+            uploadImageToTelegraph(buffer),
+            ensureTelegraphToken("TechJargonDecoded"),
+        ]);
+
+        console.log("[Pipeline] 📝 Publishing detailed article to Telegra.ph...");
+        const telegraphUrl = await publishPage({
+            token: telegraphToken,
+            title: topic,
+            hook,
+            explanation,
+            imageUrl,
+        });
+        console.log(`[Pipeline] ✅ Telegraph published: ${telegraphUrl}`);
+
+        console.log(`[Pipeline] 📨 Sending Telegram Instant View post to ${targetChannelId}...`);
+        const telegramMessageId = await sendTelegraphPost({
+            channelId: targetChannelId,
+            topic,
+            hook,
+            telegraphUrl,
+            imagePath,
+        });
+        console.log(`[Pipeline] ✅ Telegram message sent (ID: ${telegramMessageId})`);
+
+        await incrementIndex();
+
+        return res.status(200).json({
+            success: true,
+            index: currentTopicIndex,
+            topic,
+            hook,
+            telegraphUrl,
+            telegramMessageId,
+        });
+    } catch (err) {
+        console.error("[Pipeline] ❌ Error in /send-next:", err);
+        return res.status(500).json({ success: false, error: err.message });
     }
-    const style = styles[Math.floor(Math.random() * styles.length)]
-    const gradient = ctx.createLinearGradient(0,0,800,400);
-    gradient.addColorStop(0,style.gradient[0])
-    gradient.addColorStop(1,style.gradient[1]);
-
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0,0,800,400)
-
-    ctx.fillStyle=style.text;
-    ctx.font = "bold 50px Arial"
-    ctx.textAlign= "center"
-    if(ctx.measureText(techJargons[currentTopicIndex]).width <= 700){
-        ctx.fillText(techJargons[currentTopicIndex],400,200);
-    }else{
-    drawCenteredWrappedText(ctx,techJargons[currentTopicIndex],800,400)
-
-    }
-
-    ctx.fillStyle=style.text;
-    ctx.font = "bold 20px Arial"
-    ctx.textAlign= "center"
-    ctx.fillText("https://t.me/learn_ai_daily",400,350);
-
-    const buffer = canvas.toBuffer("image/png")
-    fs.writeFileSync("./src/img-"+currentTopicIndex+".png",buffer)
-    const explaination =await generateExplaination(topic);
-    if(explaination.length){
-        const bot = new TelegramBot(token, {polling: false});
-    
-        await bot.sendPhoto(targetChannelId,"./src/img-"+currentTopicIndex+".png",{
-            caption:explaination,
-            parse_mode:"HTML"
-        })
-        incrementIndex();
-        return res.status(200).send("Success");
-    }
-
-    return res.status(400).send("Failed");
-})
+});
 app.listen(PORT,()=>{
     console.log("Listening on port: "+PORT);
-})
+});
