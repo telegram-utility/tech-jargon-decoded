@@ -13,13 +13,13 @@ mongoose.connect(process.env.MONGODB_URI).then(()=>{
 });
 const app = express();
 const {Counter} = require("./Counter.js");
-const { generateHook, generateDetailedExplanation } = require("./ai.js");
+const { generateHook, generateDetledExplanation } = require("./.js");
 const { ensureTelegraphToken, publishPage, uploadImageToTelegraph } = require("./telegraph.js");
 const PORT = process.env.PORT || 5000;
 const TelegramBot = require('node-telegram-bot-api');
 const token = process.env.TELEGRAM_BOT_API;
 const targetChannelId = process.env.TARGET_CHANNEL_ID;
-const channelWatermark = process.env.CHANNEL_WATERMARK || "https://t.me/learn_ai_daily";
+const channelWatermark = process.env.CHANNEL_WATERMARK || "https://t.me/technicalterms_simplified";
 const techJargons = [
   // Telecom Industry Fundamentals
   "Introduction to Telecommunications",
