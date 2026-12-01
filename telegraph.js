@@ -1,9 +1,9 @@
 const { Counter } = require("./Counter.js");
 
-// Primary and fallback Telegraph API endpoints
+// Primary Telegraph API endpoint with graph.org fallback
 const API_ENDPOINTS = [
-  "https://api.graph.org",
   "https://api.telegra.ph",
+  "https://api.graph.org",
 ];
 
 /**
@@ -126,63 +126,8 @@ function parseInline(text) {
 }
 
 /**
- * Create a Telegraph figure node for images, videos, or embeds.
- */
-function createMediaFigure(url, caption = "") {
-  const cleanUrl = (url || "").trim();
-  const cleanCaption = (caption || "").trim();
-
-  if (
-    /(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|v\/|shorts\/))([a-zA-Z0-9_-]{11})/i.test(
-      cleanUrl
-    )
-  ) {
-    const children = [
-      {
-        tag: "iframe",
-        attrs: { src: `/embed/youtube?url=${encodeURIComponent(cleanUrl)}` },
-      },
-    ];
-    if (cleanCaption) {
-      children.push({ tag: "figcaption", children: [cleanCaption] });
-    }
-    return { tag: "figure", children };
-  }
-
-  if (/vimeo\.com\/(?:video\/)?(\d+)/i.test(cleanUrl)) {
-    const children = [
-      {
-        tag: "iframe",
-        attrs: { src: `/embed/vimeo?url=${encodeURIComponent(cleanUrl)}` },
-      },
-    ];
-    if (cleanCaption) {
-      children.push({ tag: "figcaption", children: [cleanCaption] });
-    }
-    return { tag: "figure", children };
-  }
-
-  if (
-    /\.(mp4|webm|mov|m4v|ogg)(\?.*)?$/i.test(cleanUrl) ||
-    /^(video|clip):/i.test(cleanCaption)
-  ) {
-    const displayCaption = cleanCaption.replace(/^(video|clip):\s*/i, "");
-    const children = [{ tag: "video", attrs: { src: cleanUrl } }];
-    if (displayCaption) {
-      children.push({ tag: "figcaption", children: [displayCaption] });
-    }
-    return { tag: "figure", children };
-  }
-
-  const children = [{ tag: "img", attrs: { src: cleanUrl } }];
-  if (cleanCaption) {
-    children.push({ tag: "figcaption", children: [cleanCaption] });
-  }
-  return { tag: "figure", children };
-}
-
-/**
- * Convert full markdown string to Telegraph content nodes array.
+ * Convert full markdown string to clean text-only Telegraph content nodes array
+ * for fast native Telegram Instant View opening without external browser jumps.
  */
 function mdToNodes(md) {
   if (!md) return [];
@@ -211,15 +156,7 @@ function mdToNodes(md) {
       continue;
     }
 
-    // 2. Media on its own line: ![caption](url)
-    const mediaMatch = trimmed.match(/^!\[(.*?)\]\((https?:\/\/[^\s)]+)\)$/);
-    if (mediaMatch) {
-      nodes.push(createMediaFigure(mediaMatch[2], mediaMatch[1]));
-      i++;
-      continue;
-    }
-
-    // 3. Headings
+    // 2. Headings
     const h12 = line.match(/^#{1,2}\s+(.+)/);
     if (h12) {
       nodes.push({ tag: "h3", children: parseInline(h12[1].trim()) });
@@ -234,7 +171,7 @@ function mdToNodes(md) {
       continue;
     }
 
-    // 4. Blockquotes
+    // 3. Blockquotes
     if (trimmed.startsWith(">")) {
       const quoteText = trimmed.replace(/^>\s?/, "");
       nodes.push({ tag: "blockquote", children: parseInline(quoteText) });
@@ -242,14 +179,14 @@ function mdToNodes(md) {
       continue;
     }
 
-    // 5. Horizontal Rules
+    // 4. Horizontal Rules
     if (trimmed.match(/^[-*_]{3,}$/)) {
       nodes.push({ tag: "hr" });
       i++;
       continue;
     }
 
-    // 6. Unordered List
+    // 5. Unordered List
     if (line.match(/^(\s*)[*-]\s+(.+)/)) {
       const items = [];
       while (i < lines.length && lines[i].match(/^(\s*)[*-]\s+(.+)/)) {
@@ -261,7 +198,7 @@ function mdToNodes(md) {
       continue;
     }
 
-    // 7. Ordered List
+    // 6. Ordered List
     if (line.match(/^(\s*)\d+\.\s+(.+)/)) {
       const items = [];
       while (i < lines.length && lines[i].match(/^(\s*)\d+\.\s+(.+)/)) {
@@ -273,13 +210,13 @@ function mdToNodes(md) {
       continue;
     }
 
-    // 8. Empty line
+    // 7. Empty line
     if (!trimmed) {
       i++;
       continue;
     }
 
-    // 9. Regular paragraph
+    // 8. Regular paragraph
     nodes.push({ tag: "p", children: parseInline(line) });
     i++;
   }
@@ -321,88 +258,27 @@ async function ensureTelegraphToken(shortName = "TechJargonDecoded") {
   return token;
 }
 
-// ─── Image Upload ─────────────────────────────────────────────────────────────
-
-async function uploadImageToTelegraph(imageBuffer) {
-  if (!imageBuffer) return null;
-
-  // Strategy 1: tmpfiles.org CDN
-  try {
-    const form = new FormData();
-    form.append(
-      "file",
-      new Blob([imageBuffer], { type: "image/png" }),
-      `topic-${Date.now()}.png`
-    );
-
-    const res = await fetch("https://tmpfiles.org/api/v1/upload", {
-      method: "POST",
-      body: form,
-      signal: AbortSignal.timeout(10000),
-    });
-    const json = await res.json();
-    if (json?.data?.url) {
-      const directUrl = json.data.url.replace("tmpfiles.org/", "tmpfiles.org/dl/");
-      console.log(`[ImageUpload] Uploaded to tmpfiles: ${directUrl}`);
-      return directUrl;
-    }
-  } catch (err) {
-    console.warn("[ImageUpload] tmpfiles.org upload failed:", err.message);
-  }
-
-  // Strategy 2: graph.org/upload
-  try {
-    const form = new FormData();
-    form.append(
-      "file",
-      new Blob([imageBuffer], { type: "image/png" }),
-      `topic-${Date.now()}.png`
-    );
-
-    const res = await fetch("https://graph.org/upload", {
-      method: "POST",
-      body: form,
-      signal: AbortSignal.timeout(10000),
-    });
-    const json = await res.json();
-    if (Array.isArray(json) && json[0]?.src) {
-      return "https://graph.org" + json[0].src;
-    }
-  } catch (err) {
-    console.warn("[ImageUpload] graph.org upload failed:", err.message);
-  }
-
-  return null;
-}
-
 // ─── Publish Page ─────────────────────────────────────────────────────────────
 
 /**
- * Publish a rich article page to Telegraph / Graph.org and return canonical https://telegra.ph/ URL.
+ * Publish a clean text-only article page to Telegraph (no images on page)
+ * so Telegram opens it natively in Instant View inside the app.
  */
-async function publishPage({ token, title, hook, explanation, imageUrl }) {
+async function publishPage({ token, title, hook, explanation }) {
   const content = [];
 
-  // 1. Header Image (wrapped in <figure> for Telegraph and Instant View)
-  if (imageUrl) {
-    content.push({
-      tag: "figure",
-      children: [{ tag: "img", attrs: { src: imageUrl } }],
-    });
-  }
-
-  // 2. Hook subtitle
+  // 1. Hook subtitle
   if (hook) {
     content.push({
       tag: "blockquote",
-      children: [{ tag: "i", children: [hook] }],
+      children: [{ tag: "i", children: parseInline(hook) }],
     });
   }
 
-  // 3. Divider
+  // 2. Divider
   content.push({ tag: "hr" });
 
-  // 4. Formatted Body Nodes
+  // 3. Formatted Body Nodes
   const bodyNodes = mdToNodes(explanation);
   content.push(...bodyNodes);
 
@@ -425,7 +301,6 @@ async function publishPage({ token, title, hook, explanation, imageUrl }) {
 module.exports = {
   createAccount,
   ensureTelegraphToken,
-  uploadImageToTelegraph,
   publishPage,
   mdToNodes,
   parseInline,
