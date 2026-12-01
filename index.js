@@ -13,13 +13,13 @@ mongoose.connect(process.env.MONGODB_URI).then(()=>{
 });
 const app = express();
 const {Counter} = require("./Counter.js");
-const { generateHook, generateDetledExplanation } = require("./.js");
-const { ensureTelegraphToken, publishPage, uploadImageToTelegraph } = require("./telegraph.js");
+const { generateHook, generateDetailedExplanation } = require("./ai.js");
+const { ensureTelegraphToken, publishPage } = require("./telegraph.js");
 const PORT = process.env.PORT || 5000;
 const TelegramBot = require('node-telegram-bot-api');
 const token = process.env.TELEGRAM_BOT_API;
 const targetChannelId = process.env.TARGET_CHANNEL_ID;
-const channelWatermark = process.env.CHANNEL_WATERMARK || "https://t.me/technicalterms_simplified";
+const channelWatermark = process.env.CHANNEL_WATERMARK || "https://t.me/learn_ai_daily";
 const techJargons = [
   // Telecom Industry Fundamentals
   "Introduction to Telecommunications",
@@ -765,18 +765,14 @@ app.get("/send-next",async (req,res)=>{
             return res.status(500).json({ success: false, error: "Generated explanation was empty." });
         }
 
-        const [imageUrl, telegraphToken] = await Promise.all([
-            uploadImageToTelegraph(buffer),
-            ensureTelegraphToken("TechJargonDecoded"),
-        ]);
+        const telegraphToken = await ensureTelegraphToken("TechJargonDecoded");
 
-        console.log("[Pipeline] 📝 Publishing detailed article to Telegra.ph...");
+        console.log("[Pipeline] 📝 Publishing clean text-only article to Telegra.ph...");
         const telegraphUrl = await publishPage({
             token: telegraphToken,
             title: topic,
             hook,
             explanation,
-            imageUrl,
         });
         console.log(`[Pipeline] ✅ Telegraph published: ${telegraphUrl}`);
 
