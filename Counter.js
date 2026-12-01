@@ -9,6 +9,10 @@ const counterSchema = new mongoose.Schema({
         type:Number,
         default:0
     }
+    ,value:{
+        type:String,
+        default:""
+    }
 })
 
 const Counter = mongoose.model("Counter",counterSchema);
