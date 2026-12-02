@@ -1,0 +1,25 @@
+name: Scheduled GET Request
+
+on:
+  schedule:
+    # 6:00 AM, 6:05 AM, and 6:08 AM IST (UTC+05:30)
+    # If you meant UTC instead, change these to: '0 6 * * *', '5 6 * * *', '8 6 * * *'
+    - cron: '30 0 * * *'
+    - cron: '35 0 * * *'
+    - cron: '38 0 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  get-url:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Send GET request
+        env:
+          TARGET_URL: https://tech-jargon-decoded.onrender.com/send-next
+        run: |
+          curl -fsSL --retry 2 --retry-delay 10 --max-time 60 -w "\nHTTP Status: %{http_code}\n" "$TARGET_URL"
